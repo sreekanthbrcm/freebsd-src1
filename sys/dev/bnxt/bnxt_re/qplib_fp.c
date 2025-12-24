@@ -388,10 +388,14 @@ static void bnxt_qplib_service_nq(unsigned long data)
 			struct bnxt_qplib_srq *srq;
 			struct nq_srq_event *nqsrqe =
 						(struct nq_srq_event *)nqe;
+			u8 toggle;
 
 			q_handle = le32_to_cpu(nqsrqe->srq_handle_low);
 			q_handle |= (u64)le32_to_cpu(nqsrqe->srq_handle_high) << 32;
 			srq = (struct bnxt_qplib_srq *)q_handle;
+			toggle = (le16_to_cpu(nqe->info10_type) & NQ_CN_TOGGLE_MASK)
+					>> NQ_CN_TOGGLE_SFT;
+			srq->dbinfo.toggle = toggle;
 			bnxt_qplib_armen_db(&srq->dbinfo,
 					    DBC_DBC_TYPE_SRQ_ARMENA);
 			if (!nq->srqn_handler(nq,
