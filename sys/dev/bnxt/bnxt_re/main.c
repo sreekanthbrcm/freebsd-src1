@@ -3596,17 +3596,20 @@ static int bnxt_re_dev_init(struct bnxt_re_dev *rdev, u8 op_type, u8 wqe_mode)
 
 	if (!rdev->chip_ctx)
 		goto release_rtnl;
-	/* Program the NQ ID for DBQ notification */
-	if (rdev->chip_ctx->modes.dbr_pacing_v0 ||
-	    bnxt_qplib_dbr_pacing_en(rdev->chip_ctx) ||
-	    bnxt_qplib_dbr_pacing_ext_en(rdev->chip_ctx)) {
-		rc = bnxt_re_initialize_dbr_pacing(rdev);
-		if (!rc)
-			rdev->dbr_pacing = true;
-		else
-			rdev->dbr_pacing = false;
-		dev_dbg(rdev_to_dev(rdev), "%s: initialize db pacing ret %d\n",
-			__func__, rc);
+
+	if (!(_is_chip_p7(rdev->chip_ctx))) {
+		/* Program the NQ ID for DBQ notification */
+		if (rdev->chip_ctx->modes.dbr_pacing_v0 ||
+		    bnxt_qplib_dbr_pacing_en(rdev->chip_ctx) ||
+		    bnxt_qplib_dbr_pacing_ext_en(rdev->chip_ctx)) {
+			rc = bnxt_re_initialize_dbr_pacing(rdev);
+			if (!rc)
+				rdev->dbr_pacing = true;
+			else
+				rdev->dbr_pacing = false;
+			dev_dbg(rdev_to_dev(rdev), "%s: initialize db pacing ret %d\n",
+				__func__, rc);
+		}
 	}
 
 	vec = rdev->nqr.msix_entries[BNXT_RE_AEQ_IDX].vector;
