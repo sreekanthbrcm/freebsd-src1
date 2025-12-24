@@ -1913,8 +1913,11 @@ static void bnxt_qplib_pull_psn_buff(struct bnxt_qplib_qp *qp, struct bnxt_qplib
 		return;
 
 	tail = swq->slot_idx / sq->dbinfo.max_slot;
-	if (hw_retx)
+	if (hw_retx) {
+		/* For HW retx use qp msn index */
+		tail = qp->msn;
 		tail %= qp->msn_tbl_sz;
+	}
 	pg_num = (tail + sq_hwq->pad_pgofft) / (PAGE_SIZE / sq_hwq->pad_stride);
 	pg_indx = (tail + sq_hwq->pad_pgofft) % (PAGE_SIZE / sq_hwq->pad_stride);
 	buff = (void *)(sq_hwq->pad_pg[pg_num] + pg_indx * sq_hwq->pad_stride);
@@ -1939,6 +1942,7 @@ int bnxt_qplib_post_send(struct bnxt_qplib_qp *qp,
 	struct bnxt_qplib_swq *swq;
 	bool sch_handler = false;
 	u16 slots_needed;
+	bool msn_update;
 	void *base_hdr;
 	void *ext_hdr;
 	__le32 temp32;
@@ -2014,6 +2018,9 @@ int bnxt_qplib_post_send(struct bnxt_qplib_qp *qp,
 					       wqe->num_sge, &sw_prod);
 	if (data_len < 0)
 		goto queue_err;
+	/* Make sure we update MSN table only for wired wqes */
+	msn_update = true;
+
 	/* Specifics */
 	switch (wqe->type) {
 	case BNXT_QPLIB_SWQE_TYPE_SEND:
@@ -2068,6 +2075,7 @@ int bnxt_qplib_post_send(struct bnxt_qplib_qp *qp,
 			ext_sqe->avid = cpu_to_le32(wqe->send.avid &
 						SQ_SEND_AVID_MASK);
 			sq->psn = (sq->psn + 1) & BTH_PSN_MASK;
+			msn_update = false;
 		} else {
 			sqe->length = cpu_to_le32(data_len);
 			if (qp->mtu)
@@ -2161,6 +2169,7 @@ int bnxt_qplib_post_send(struct bnxt_qplib_qp *qp,
 			"\tflags = 0x%x\n"
 			"\tinv_l_key = 0x%x\n",
 			sqe->wqe_type, sqe->flags, sqe->inv_l_key);
+		msn_update = false;
 		break;
 	}
 	case BNXT_QPLIB_SWQE_TYPE_FAST_REG_MR:
@@ -2211,6 +2220,7 @@ int bnxt_qplib_post_send(struct bnxt_qplib_qp *qp,
 			sqe->zero_based_page_size_log, sqe->l_key,
 			*(u32 *)sqe->length, sqe->numlevels_pbl_page_size_log,
 			ext_sqe->pblptr, ext_sqe->va);
+		msn_update = false;
 		break;
 	}
 	case BNXT_QPLIB_SWQE_TYPE_BIND_MW:
@@ -2240,6 +2250,7 @@ int bnxt_qplib_post_send(struct bnxt_qplib_qp *qp,
 			sqe->wqe_type, sqe->flags, sqe->access_cntl,
 			sqe->mw_type_zero_based, sqe->parent_l_key,
 			sqe->l_key, sqe->va, ext_sqe->length_lo);
+		msn_update = false;
 		break;
 	}
 	default:
@@ -2247,8 +2258,10 @@ int bnxt_qplib_post_send(struct bnxt_qplib_qp *qp,
 		rc = -EINVAL;
 		goto done;
 	}
-	swq->next_psn = sq->psn & BTH_PSN_MASK;
-	bnxt_qplib_fill_psn_search(qp, wqe, swq);
+	if (!BNXT_RE_HW_RETX(qp->dev_cap_flags) || msn_update) {
+		swq->next_psn = sq->psn & BTH_PSN_MASK;
+		bnxt_qplib_fill_psn_search(qp, wqe, swq);
+	}
 
 queue_err:
 	bnxt_qplib_swq_mod_start(sq, wqe_idx);
