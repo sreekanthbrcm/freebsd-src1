@@ -3594,6 +3594,8 @@ static int bnxt_re_dev_init(struct bnxt_re_dev *rdev, u8 op_type, u8 wqe_mode)
 		goto release_rtnl;
 	}
 
+	set_bit(BNXT_RE_FLAG_NET_RING_ALLOC, &rdev->flags);
+
 	if (!rdev->chip_ctx)
 		goto release_rtnl;
 
