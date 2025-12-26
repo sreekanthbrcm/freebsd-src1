@@ -276,6 +276,10 @@ static void __to_ib_speed_width(u32 espeed, u8 *speed, u8 *width)
 		*speed = IB_SPEED_HDR;
 		*width = IB_WIDTH_4X;
 		break;
+	case SPEED_400000:
+		*speed = IB_SPEED_NDR;
+		*width = IB_WIDTH_4X;
+		break;
 	default:
 		*speed = IB_SPEED_SDR;
 		*width = IB_WIDTH_1X;
