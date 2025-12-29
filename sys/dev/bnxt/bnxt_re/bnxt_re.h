@@ -1070,6 +1070,15 @@ static inline void bnxt_re_set_def_do_pacing(struct bnxt_re_dev *rdev)
 	rdev->qplib_res.pacing_data->do_pacing = rdev->dbr_def_do_pacing;
 }
 
+static inline bool bnxt_re_is_var_size_supported(struct bnxt_re_dev *rdev,
+						struct bnxt_re_ucontext *uctx)
+{
+	if (uctx)
+		return uctx->cmask & BNXT_RE_UCNTX_CAP_VAR_WQE_ENABLED;
+	else
+		return rdev->chip_ctx->modes.wqe_mode;
+}
+
 static inline void bnxt_re_set_pacing_dev_state(struct bnxt_re_dev *rdev)
 {
 	rdev->qplib_res.pacing_data->dev_err_state =

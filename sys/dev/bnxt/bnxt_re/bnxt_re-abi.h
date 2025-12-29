@@ -136,6 +136,8 @@ struct bnxt_re_qp_req {
 	__u64 qpsva;
 	__u64 qprva;
 	__u64 qp_handle;
+	__u64 comp_mask;
+	__u32 sq_slots;
 } __attribute__((packed));
 
 struct bnxt_re_qp_resp {

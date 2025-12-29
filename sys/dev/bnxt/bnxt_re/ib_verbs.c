@@ -1728,10 +1728,14 @@ static int bnxt_re_init_user_qp(struct bnxt_re_dev *rdev,
 				sizeof(struct sq_psn_search);
 		if (rdev->dev_attr && _is_host_msn_table(rdev->dev_attr->dev_cap_ext_flags2))
 			psn_sz = sizeof(struct sq_msn_search);
-		psn_nume = (qplib_qp->wqe_mode == BNXT_QPLIB_WQE_MODE_STATIC) ?
-			    qplib_qp->sq.max_wqe :
-			    ((qplib_qp->sq.max_wqe * qplib_qp->sq.wqe_size) /
-			     sizeof(struct bnxt_qplib_sge));
+		if (cntx && bnxt_re_is_var_size_supported(rdev, cntx)) {
+			psn_nume = ureq.sq_slots;
+		} else {
+			psn_nume = (qplib_qp->wqe_mode == BNXT_QPLIB_WQE_MODE_STATIC) ?
+				    qplib_qp->sq.max_wqe :
+				    ((qplib_qp->sq.max_wqe * qplib_qp->sq.wqe_size) /
+				     sizeof(struct bnxt_qplib_sge));
+		}
 		if (rdev->dev_attr && _is_host_msn_table(rdev->dev_attr->dev_cap_ext_flags2))
 			psn_nume = roundup_pow_of_two(psn_nume);
 
@@ -2022,10 +2026,11 @@ static void bnxt_re_adjust_gsi_rq_attr(struct bnxt_re_qp *qp)
 
 static int bnxt_re_init_sq_attr(struct bnxt_re_qp *qp,
 				struct ib_qp_init_attr *init_attr,
-				void *cntx)
+				void *cntx, struct ib_udata *udata)
 {
 	struct bnxt_qplib_dev_attr *dev_attr;
 	struct bnxt_qplib_qp *qplqp;
+	struct bnxt_re_qp_req ureq;
 	struct bnxt_re_dev *rdev;
 	struct bnxt_qplib_q *sq;
 	int diff = 0;
@@ -2037,36 +2042,50 @@ static int bnxt_re_init_sq_attr(struct bnxt_re_qp *qp,
 	sq = &qplqp->sq;
 	dev_attr = rdev->dev_attr;
 
+	if (udata) {
+		rc = ib_copy_from_udata(&ureq, udata,
+			min(udata->inlen, sizeof(ureq)));
+		if (rc)
+			return -EINVAL;
+	}
+
 	sq->max_sge = init_attr->cap.max_send_sge;
-	if (sq->max_sge > dev_attr->max_qp_sges) {
-		sq->max_sge = dev_attr->max_qp_sges;
-		init_attr->cap.max_send_sge = sq->max_sge;
-	}
-	rc = bnxt_re_setup_swqe_size(qp, init_attr);
-	if (rc)
-		return rc;
-	/*
-	 * Change the SQ depth if user has requested minimum using
-	 * configfs. Only supported for kernel consumers. Setting
-	 * min_tx_depth to 4096 to handle iser SQ full condition
-	 * in most of the newer OS distros
-	 */
 	entries = init_attr->cap.max_send_wr;
-	if (!cntx && rdev->min_tx_depth && init_attr->qp_type != IB_QPT_GSI) {
+	if (cntx && udata && qplqp->wqe_mode == BNXT_QPLIB_WQE_MODE_VARIABLE) {
+		sq->max_wqe = ureq.sq_slots;
+		sq->max_sw_wqe = ureq.sq_slots;
+		sq->wqe_size = sizeof(struct sq_sge);
+	} else {
+		if (sq->max_sge > dev_attr->max_qp_sges) {
+			sq->max_sge = dev_attr->max_qp_sges;
+			init_attr->cap.max_send_sge = sq->max_sge;
+		}
+		rc = bnxt_re_setup_swqe_size(qp, init_attr);
+		if (rc)
+			return rc;
 		/*
-		 * If users specify any value greater than 1 use min_tx_depth
-		 * provided by user for comparison. Else, compare it with the
-		 * BNXT_RE_MIN_KERNEL_QP_TX_DEPTH and adjust it accordingly.
+		 * Change the SQ depth if user has requested minimum using
+		 * configfs. Only supported for kernel consumers. Setting
+		 * min_tx_depth to 4096 to handle iser SQ full condition
+		 * in most of the newer OS distros
 		 */
-		if (rdev->min_tx_depth > 1 && entries < rdev->min_tx_depth)
-			entries = rdev->min_tx_depth;
-		else if (entries < BNXT_RE_MIN_KERNEL_QP_TX_DEPTH)
-			entries = BNXT_RE_MIN_KERNEL_QP_TX_DEPTH;
+
+		if (!cntx && rdev->min_tx_depth && init_attr->qp_type != IB_QPT_GSI) {
+			/*
+			 * If users specify any value greater than 1 use min_tx_depth
+			 * provided by user for comparison. Else, compare it with the
+			 * BNXT_RE_MIN_KERNEL_QP_TX_DEPTH and adjust it accordingly.
+			 */
+			if (rdev->min_tx_depth > 1 && entries < rdev->min_tx_depth)
+				entries = rdev->min_tx_depth;
+			else if (entries < BNXT_RE_MIN_KERNEL_QP_TX_DEPTH)
+				entries = BNXT_RE_MIN_KERNEL_QP_TX_DEPTH;
+		}
+		diff = bnxt_re_get_diff(cntx, rdev->chip_ctx);
+		entries = bnxt_re_init_depth(entries + diff + 1, cntx);
+		sq->max_wqe = min_t(u32, entries, dev_attr->max_qp_wqes + diff + 1);
+		sq->max_sw_wqe = bnxt_qplib_get_depth(sq, qplqp->wqe_mode, true);
 	}
-	diff = bnxt_re_get_diff(cntx, rdev->chip_ctx);
-	entries = bnxt_re_init_depth(entries + diff + 1, cntx);
-	sq->max_wqe = min_t(u32, entries, dev_attr->max_qp_wqes + diff + 1);
-	sq->max_sw_wqe = bnxt_qplib_get_depth(sq, qplqp->wqe_mode, true);
 	sq->q_full_delta = diff + 1;
 	/*
 	 * Reserving one slot for Phantom WQE. Application can
@@ -2132,11 +2151,6 @@ out:
 	return qptype;
 }
 
-static int bnxt_re_init_qp_wqe_mode(struct bnxt_re_dev *rdev)
-{
-	return rdev->chip_ctx->modes.wqe_mode;
-}
-
 static int bnxt_re_init_qp_attr(struct bnxt_re_qp *qp, struct bnxt_re_pd *pd,
 				struct ib_qp_init_attr *init_attr,
 				struct ib_udata *udata)
@@ -2170,7 +2184,7 @@ static int bnxt_re_init_qp_attr(struct bnxt_re_qp *qp, struct bnxt_re_pd *pd,
 		goto out;
 	}
 	qplqp->type = (u8)qptype;
-	qplqp->wqe_mode = bnxt_re_init_qp_wqe_mode(rdev);
+	qplqp->wqe_mode = bnxt_re_is_var_size_supported(rdev, cntx);
 	ether_addr_copy(qplqp->smac, rdev->dev_addr);
 
 	if (init_attr->qp_type == IB_QPT_RC) {
@@ -2217,7 +2231,7 @@ static int bnxt_re_init_qp_attr(struct bnxt_re_qp *qp, struct bnxt_re_pd *pd,
 		bnxt_re_adjust_gsi_rq_attr(qp);
 
 	/* Setup SQ */
-	rc = bnxt_re_init_sq_attr(qp, init_attr, cntx);
+	rc = bnxt_re_init_sq_attr(qp, init_attr, cntx, udata);
 	if (rc)
 		goto out;
 	if (init_attr->qp_type == IB_QPT_GSI)
@@ -5393,9 +5407,8 @@ int bnxt_re_alloc_ucontext(struct ib_ucontext *uctx_in,
                         resp.comp_mask |= BNXT_RE_COMP_MASK_UCNTX_CMASK_HAVE_MODE;
                         resp.mode = rdev->chip_ctx->modes.wqe_mode;
                         if (resp.mode == BNXT_QPLIB_WQE_MODE_VARIABLE)
-                                uctx->cmask |= BNXT_RE_UCNTX_CAP_VAR_WQE_ENABLED;
+				resp.comp_mask |= BNXT_RE_UCNTX_CAP_VAR_WQE_ENABLED;
                 }
-
 	} else {
 		dev_warn(rdev_to_dev(rdev),
 			 "Enabled roundup logic. Update the library!\n");
