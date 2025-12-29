@@ -1235,17 +1235,21 @@ static int bnxt_re_get_sq_slots(struct bnxt_re_dev *rdev,
 	uint32_t ilsize;
 	uint32_t hdr_sz;
 	uint32_t slots;
+	uint32_t align;
 
 	hdr_sz = bnxt_re_get_sqe_hdr_sz();
 	stride = sizeof(struct bnxt_re_sge);
+	align = hdr_sz;
+	if (qpmode == BNXT_RE_WQE_MODE_VARIABLE)
+		align = stride;
 	max_wqesz = bnxt_re_calc_wqe_sz(rdev->devattr.max_sge);
-	ilsize = get_aligned(ils, hdr_sz);
+	ilsize = get_aligned(ils, align);
 
 	wqe_size = bnxt_re_calc_wqe_sz(nsge);
 	if (ilsize) {
 		cal_ils = hdr_sz + ilsize;
 		wqe_size = MAX(cal_ils, wqe_size);
-		wqe_size = get_aligned(wqe_size, hdr_sz);
+		wqe_size = get_aligned(wqe_size, align);
 	}
 	if (wqe_size > max_wqesz)
 		return -EINVAL;
@@ -1288,11 +1292,15 @@ static int bnxt_re_get_sqmem_size(struct bnxt_re_context *cntx,
 	qattr->nwr = nswr;
 	qattr->slots = nslots;
 	qattr->esize = esz;
+	if (mode)
+                qattr->sw_nwr = nslots;
+        else
+                qattr->sw_nwr = nswr;
 
 	bytes = nslots * sizeof(struct bnxt_re_sge); /* ring */
 	bytes += npsn * bnxt_re_get_psne_size(cntx); /* psn */
 	qattr->sz_ring = get_aligned(bytes, cntx->rdev->pg_size);
-	qattr->sz_shad = nswr * sizeof(struct bnxt_re_wrid); /* shadow */
+	qattr->sz_shad = qattr->sw_nwr * sizeof(struct bnxt_re_wrid); /* shadow */
 	return 0;
 }
 
@@ -1315,6 +1323,7 @@ static int bnxt_re_get_rqmem_size(struct bnxt_re_context *cntx,
 	qattr->nwr = nrwr;
 	qattr->slots = nslots;
 	qattr->esize = esz;
+	qattr->sw_nwr = nrwr;
 
 	bytes = nslots * sizeof(struct bnxt_re_sge);
 	qattr->sz_ring = get_aligned(bytes, cntx->rdev->pg_size);
@@ -1406,8 +1415,8 @@ static int bnxt_re_alloc_init_swque(struct bnxt_re_joint_queue *jqq,
 	if (!jqq->swque)
 		return -ENOMEM;
 	jqq->start_idx = 0;
-	jqq->last_idx = qattr->nwr - 1;
-	for (indx = 0; indx < qattr->nwr; indx++)
+	jqq->last_idx = qattr->sw_nwr - 1;
+	for (indx = 0; indx < qattr->sw_nwr; indx++)
 		jqq->swque[indx].next_idx = indx + 1;
 	jqq->swque[jqq->last_idx].next_idx = 0;
 	jqq->last_idx = 0;
@@ -1463,7 +1472,7 @@ static int bnxt_re_alloc_queues(struct bnxt_re_qp *qp,
 	if (ret)
 		goto fail;
 
-	qp->cap.max_swr = qattr[indx].nwr;
+	qp->cap.max_swr = qattr[indx].sw_nwr;
 	qp->jsqq->cntx = qp->cntx;
 	que->dbtail = (qp->qpmode == BNXT_RE_WQE_MODE_VARIABLE) ?
 		       &que->tail : &qp->jsqq->start_idx;
@@ -1473,7 +1482,7 @@ static int bnxt_re_alloc_queues(struct bnxt_re_qp *qp,
 		goto skip_msn;
 	que->msn = 0;
 	que->msn_tbl_sz = 0;
-	if (qp->qpmode & BNXT_RE_WQE_MODE_VARIABLE)
+	if (qp->qpmode == BNXT_RE_WQE_MODE_VARIABLE)
 		que->msn_tbl_sz = roundup_pow_of_two(qattr->slots) / 2;
 	else
 		que->msn_tbl_sz = roundup_pow_of_two(qattr->nwr);

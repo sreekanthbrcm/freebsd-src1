@@ -1912,6 +1912,7 @@ static struct bnxt_re_qp *bnxt_re_create_shadow_qp(struct bnxt_re_pd *pd,
 	/* Shadow QP SQ depth should be same as QP1 RQ depth */
 	qp->qplib_qp.sq.wqe_size = bnxt_re_get_swqe_size(0, 6);
 	qp->qplib_qp.sq.max_wqe = qp1_qp->rq.max_wqe;
+	qp->qplib_qp.sq.max_sw_wqe = qp1_qp->rq.max_wqe;
 	qp->qplib_qp.sq.max_sge = 2;
 	/* Q full delta can be 1 since it is internal QP */
 	qp->qplib_qp.sq.q_full_delta = 1;
@@ -1923,6 +1924,7 @@ static struct bnxt_re_qp *bnxt_re_create_shadow_qp(struct bnxt_re_pd *pd,
 
 	qp->qplib_qp.rq.wqe_size = _max_rwqe_sz(6); /* 128 Byte wqe size */
 	qp->qplib_qp.rq.max_wqe = qp1_qp->rq.max_wqe;
+	qp->qplib_qp.rq.max_sw_wqe = qp1_qp->rq.max_wqe;
 	qp->qplib_qp.rq.max_sge = qp1_qp->rq.max_sge;
 	qp->qplib_qp.rq.sginfo.pgsize = PAGE_SIZE;
 	qp->qplib_qp.rq.sginfo.pgshft = PAGE_SHIFT;
@@ -1995,6 +1997,7 @@ static int bnxt_re_init_rq_attr(struct bnxt_re_qp *qp,
 		entries = init_attr->cap.max_recv_wr + 1;
 		entries = bnxt_re_init_depth(entries, cntx);
 		rq->max_wqe = min_t(u32, entries, dev_attr->max_qp_wqes + 1);
+		rq->max_sw_wqe = rq->max_wqe;
 		rq->q_full_delta = 0;
 		rq->sginfo.pgsize = PAGE_SIZE;
 		rq->sginfo.pgshft = PAGE_SHIFT;
@@ -2063,6 +2066,7 @@ static int bnxt_re_init_sq_attr(struct bnxt_re_qp *qp,
 	diff = bnxt_re_get_diff(cntx, rdev->chip_ctx);
 	entries = bnxt_re_init_depth(entries + diff + 1, cntx);
 	sq->max_wqe = min_t(u32, entries, dev_attr->max_qp_wqes + diff + 1);
+	sq->max_sw_wqe = bnxt_qplib_get_depth(sq, qplqp->wqe_mode, true);
 	sq->q_full_delta = diff + 1;
 	/*
 	 * Reserving one slot for Phantom WQE. Application can
@@ -2849,6 +2853,7 @@ int bnxt_re_modify_qp(struct ib_qp *ib_qp, struct ib_qp_attr *qp_attr,
 			if (entries > dev_attr->max_qp_wqes)
 				entries = dev_attr->max_qp_wqes;
 			qp->qplib_qp.rq.max_wqe = entries;
+			qp->qplib_qp.rq.max_sw_wqe = qp->qplib_qp.rq.max_wqe;
 			qp->qplib_qp.rq.q_full_delta = qp->qplib_qp.rq.max_wqe -
 						       qp_attr->cap.max_recv_wr;
 			qp->qplib_qp.rq.max_sge = qp_attr->cap.max_recv_sge;
@@ -5349,7 +5354,7 @@ int bnxt_re_alloc_ucontext(struct ib_ucontext *uctx_in,
 	}
 
 	genp5 = _is_chip_gen_p5_p7(cctx);
-	resp.modes = genp5 ? cctx->modes.wqe_mode : 0;
+	resp.mode = genp5 ? cctx->modes.wqe_mode : 0;
 	if (rdev->dev_attr && _is_host_msn_table(rdev->dev_attr->dev_cap_ext_flags2))
 		resp.comp_mask = BNXT_RE_COMP_MASK_UCNTX_HW_RETX_ENABLED;
 
@@ -5384,6 +5389,13 @@ int bnxt_re_alloc_ucontext(struct ib_ucontext *uctx_in,
 		if (bnxt_re_init_rsvd_wqe_flag(&ureq, &resp, genp5))
 			dev_warn(rdev_to_dev(rdev),
 				 "Rsvd wqe in use! Try the updated library.\n");
+		if (ureq.comp_mask & BNXT_RE_COMP_MASK_REQ_UCNTX_VAR_WQE_SUPPORT) {
+                        resp.comp_mask |= BNXT_RE_COMP_MASK_UCNTX_CMASK_HAVE_MODE;
+                        resp.mode = rdev->chip_ctx->modes.wqe_mode;
+                        if (resp.mode == BNXT_QPLIB_WQE_MODE_VARIABLE)
+                                uctx->cmask |= BNXT_RE_UCNTX_CAP_VAR_WQE_ENABLED;
+                }
+
 	} else {
 		dev_warn(rdev_to_dev(rdev),
 			 "Enabled roundup logic. Update the library!\n");

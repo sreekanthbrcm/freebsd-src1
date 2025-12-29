@@ -717,7 +717,7 @@ void bnxt_re_remove_device(struct bnxt_re_dev *rdev, u8 removal_type,
 void bnxt_re_destroy_lag(struct bnxt_re_dev **rdev);
 int bnxt_re_add_device(struct bnxt_re_dev **rdev,
 		       struct ifnet *netdev,
-		       u8 qp_mode, u8 op_type, u8 wqe_mode, u32 num_msix_requested,
+		       u8 qp_mode, u8 op_type, u32 num_msix_requested,
 		       struct auxiliary_device *aux_dev);
 void bnxt_re_create_base_interface(bool primary);
 int bnxt_re_schedule_work(struct bnxt_re_dev *rdev, unsigned long event,
