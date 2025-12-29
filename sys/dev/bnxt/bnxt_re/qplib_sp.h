@@ -401,6 +401,8 @@ bool ib_modify_qp_is_ok_compat(enum ib_qp_state cur_state, enum ib_qp_state next
 #define BNXT_VAR_MAX_SGE	13
 #define BNXT_RE_MAX_RQ_WQES	65536
 
+#define BNXT_STATIC_MAX_SGE    6
+
 /* PF defines */
 #define BNXT_RE_MAX_QP_SUPPORTED(chip_gen) \
 	chip_gen == BNXT_RE_DEFAULT ? (64 * 1024) : 0

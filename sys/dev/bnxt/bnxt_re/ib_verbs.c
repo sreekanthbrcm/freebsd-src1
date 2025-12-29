@@ -1667,15 +1667,18 @@ static int bnxt_re_setup_swqe_size(struct bnxt_re_qp *qp,
 	align = sizeof(struct sq_send_hdr);
 	ilsize = ALIGN(init_attr->cap.max_inline_data, align);
 
-	sq->wqe_size = bnxt_re_get_swqe_size(ilsize, sq->max_sge);
-	if (sq->wqe_size > _get_swqe_sz(dev_attr->max_qp_sges))
-		return -EINVAL;
-	/* For Cu/Wh and gen p5 backward compatibility mode
-	 * wqe size is fixed to 128 bytes
+	/* For gen p4 and gen p5 fixed wqe compatibility mode
+	 * wqe size is fixed to 128 bytes - ie 6 SGEs
 	 */
-	if (sq->wqe_size < _get_swqe_sz(dev_attr->max_qp_sges) &&
-	    qplqp->wqe_mode == BNXT_QPLIB_WQE_MODE_STATIC)
-		sq->wqe_size = _get_swqe_sz(dev_attr->max_qp_sges);
+	if (qplqp->wqe_mode == BNXT_QPLIB_WQE_MODE_STATIC) {
+		sq->wqe_size = _get_swqe_sz(BNXT_STATIC_MAX_SGE);
+		sq->max_sge = BNXT_STATIC_MAX_SGE;
+	} else {
+		sq->wqe_size = bnxt_re_get_swqe_size(ilsize, sq->max_sge);
+		if (sq->wqe_size > _get_swqe_sz(dev_attr->max_qp_sges))
+			return -EINVAL;
+	}
+
 
 	if (init_attr->cap.max_inline_data) {
 		qplqp->max_inline_data = sq->wqe_size -
